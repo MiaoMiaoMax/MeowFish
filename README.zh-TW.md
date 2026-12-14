@@ -6,7 +6,7 @@ _Minecraft Bedrock 自動釣魚_
 
 [English](./README.md) | [简体中文](./README.zh-CN.md) | 繁體中文
 
-MeowFish 是一款適用於 Minecraft 基岩版的自動釣魚行為包，提供自動釣魚、魚竿耐久保護、戰利品篩選、運行狀態監控等功能，並支援副手自動釣魚。
+MeowFish 是一款適用於 Minecraft 基岩版的自動釣魚行為包，支援副手釣魚，帶有魚竿耐久保護、戰利品篩選、運行狀態監控等功能。
 
 ## 目前版本
 
