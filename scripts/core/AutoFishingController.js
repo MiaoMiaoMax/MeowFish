@@ -85,4 +85,6 @@ export function registerAutoFishingController() {
     if (!isAutoFishing(event.player?.id)) return;
     recordAbnormal(event.player, event.type);
   });
+
+  return true;
 }

@@ -39,6 +39,60 @@ const RETRY_INTERVAL_TICKS = 5;
 /** 单个结算最多尝试次数（每次间隔 5 tick，约 3 秒） */
 const MAX_ATTEMPTS = 12;
 
+/* ------------------------------ 手持槽位抽象 ------------------------------ */
+
+/**
+ * 副手写入目标哨兵。所有其它写入目标为背包槽位（非负整数）。
+ * @typedef {number | typeof OFFHAND_SLOT} SlotRef
+ */
+const OFFHAND_SLOT = Symbol("minecraft:offhand");
+
+/** @param {SlotRef} slot */
+function slotLabel(slot) {
+  return slot === OFFHAND_SLOT ? "offhand" : String(slot);
+}
+
+/**
+ * 读取槽位当前物品（已 clone，可安全用于回滚）。
+ * @param {import("@minecraft/server").Container} inventory
+ * @param {import("@minecraft/server").EntityEquippableComponent} equippable
+ * @param {SlotRef} slot
+ * @returns {import("@minecraft/server").ItemStack | undefined}
+ */
+function readSlot(inventory, equippable, slot) {
+  return slot === OFFHAND_SLOT
+    ? equippable.getEquipment(mc.EquipmentSlot.Offhand)?.clone()
+    : inventory.getItem(slot)?.clone();
+}
+
+/**
+ * 写入槽位物品。
+ * @param {import("@minecraft/server").Container} inventory
+ * @param {import("@minecraft/server").EntityEquippableComponent} equippable
+ * @param {SlotRef} slot
+ * @param {import("@minecraft/server").ItemStack | undefined} stack
+ */
+function setSlot(inventory, equippable, slot, stack) {
+  if (slot === OFFHAND_SLOT) {
+    equippable.setEquipment(mc.EquipmentSlot.Offhand, stack);
+  } else {
+    inventory.setItem(slot, stack);
+  }
+}
+
+/**
+ * 主手手持时排除自身槽位；副手手持时主手选中槽是合法候选来源，不排除。
+ * @param {SlotRef} handSlot
+ * @param {number} selectedSlotIndex
+ */
+function buildReplaceExcluded(handSlot, selectedSlotIndex) {
+  return handSlot === OFFHAND_SLOT
+    ? new Set()
+    : new Set([selectedSlotIndex]);
+}
+
+/* ------------------------------ 待结算队列 -------------------------------- */
+
 /** @type {Map<string, PendingSettlement[]>} playerId -> 待结算队列 */
 const pendingByPlayer = new Map();
 /** @type {number | null} */
@@ -49,6 +103,7 @@ let retryRunId = null;
  * @property {import("@minecraft/server").Player} player
  * @property {import("@minecraft/server").Entity | null} hook
  * @property {import("@minecraft/server").Dimension} dimension
+ * @property {import("@minecraft/server").EquipmentSlot} equipmentSlot
  * @property {number} selectedSlotIndex
  * @property {{x:number,y:number,z:number}} hookLocation
  * @property {string | undefined} biomeId
@@ -157,14 +212,16 @@ function dropPending(pending, err, reason = "expired", detail = {}) {
       (detail.rollbackOk === undefined
         ? ""
         : ` rollbackOk=${detail.rollbackOk} restoreOk=${detail.restoreOk}` +
-          ` failedSlots=[${(detail.failedRollbackSlots ?? []).join(",")}]`),
+          ` failedSlots=[${(detail.failedRollbackSlots ?? [])
+            .map(slotLabel)
+            .join(",")}]`),
     err ?? "",
   );
 }
 
 /**
  * @param {PendingSettlement} pending
- * @returns {{ok: boolean, fatal?: boolean, err?: unknown, rollbackOk?: boolean, restoreOk?: boolean, failedRollbackSlots?: number[]}}
+ * @returns {{ok: boolean, fatal?: boolean, err?: unknown, rollbackOk?: boolean, restoreOk?: boolean, failedRollbackSlots?: SlotRef[]}}
  */
 function processPending(pending) {
   const player = pending.player;
@@ -255,16 +312,21 @@ function rollLootTableForPending(pending) {
  * 可重试的背包写入异常且已完整恢复返回 null；
  * 回滚失败等不可重试异常返回 { fatal: true, err, rollbackOk, restoreOk, failedRollbackSlots }。
  * @param {PendingSettlement} pending
- * @returns {false | true | null | {fatal: true, err: unknown, rollbackOk: boolean, restoreOk: boolean, failedRollbackSlots: number[]}}
+ * @returns {false | true | null | {fatal: true, err: unknown, rollbackOk: boolean, restoreOk: boolean, failedRollbackSlots: SlotRef[]}}
  */
 function settleRod(pending) {
-  const player = pending.player;
-  const selectedSlotIndex = pending.selectedSlotIndex;
+  const { player, selectedSlotIndex } = pending;
+  const handSlot =
+    pending.equipmentSlot === mc.EquipmentSlot.Offhand
+      ? OFFHAND_SLOT
+      : selectedSlotIndex;
 
   const inventory = player.getComponent("minecraft:inventory")?.container;
   if (!inventory) return true;
+  const equippable = player.getComponent("minecraft:equippable");
+  if (!equippable) return true;
 
-  const handItem = inventory.getItem(selectedSlotIndex);
+  const handItem = readSlot(inventory, equippable, handSlot);
   if (!handItem || handItem.typeId !== "minecraft:fishing_rod") {
     return true;
   }
@@ -287,11 +349,15 @@ function settleRod(pending) {
   // 在任何写入/扣耐久之前保存原始快照，供异常路径恢复。
   const handSnapshot = handItem.clone();
 
+  // 主手手持时排除自身；副手手持时主手选中槽可作为候选来源。
+  const replaceExcluded = buildReplaceExcluded(handSlot, selectedSlotIndex);
+
   // 一次结算只提交一次背包变更：先计算，再统一写入；异常时逆序回滚。
+  // writeItem 的 slot 为 SlotRef，由 setSlot/readSlot 决定写入背包还是副手。
   const writes = [];
   const writeItem = (slot, stack) => {
-    writes.push({ slot, prev: inventory.getItem(slot)?.clone() });
-    inventory.setItem(slot, stack);
+    writes.push({ slot, prev: readSlot(inventory, equippable, slot) });
+    setSlot(inventory, equippable, slot, stack);
   };
   const rollbackWrites = () => {
     const failedSlots = [];
@@ -300,12 +366,12 @@ function settleRod(pending) {
     for (let i = writes.length - 1; i >= 0; i--) {
       const { slot, prev } = writes[i];
       try {
-        inventory.setItem(slot, prev);
+        setSlot(inventory, equippable, slot, prev);
       } catch (err) {
         success = false;
         if (!failedSlots.includes(slot)) failedSlots.push(slot);
         meow.error(
-          `[FishingProcessor] Failed to rollback slot ${slot}:`,
+          `[FishingProcessor] Failed to rollback slot ${slotLabel(slot)}:`,
           err,
         );
       }
@@ -328,7 +394,7 @@ function settleRod(pending) {
     if (!isInCreative && originalLockMode === "none") {
       working.lockMode = "slot";
       tempLock = true;
-      writeItem(selectedSlotIndex, working);
+      writeItem(handSlot, working);
     }
     if (
       protect &&
@@ -337,7 +403,7 @@ function settleRod(pending) {
     ) {
       if (!replace) {
         working.lockMode = originalLockMode;
-        writeItem(selectedSlotIndex, working);
+        writeItem(handSlot, working);
         safeEffect(() =>
           player.sendMessage(
             meow.getLocalizedText("rod_durability_warning", lang),
@@ -349,11 +415,11 @@ function settleRod(pending) {
         player,
         selectedSlotIndex,
         true,
-        new Set([selectedSlotIndex]),
+        replaceExcluded,
       );
       if (result === false) {
         working.lockMode = originalLockMode;
-        writeItem(selectedSlotIndex, working);
+        writeItem(handSlot, working);
         safeEffect(() =>
           player.sendMessage(
             meow.getLocalizedText("rod_durability_warning", lang) +
@@ -370,7 +436,7 @@ function settleRod(pending) {
       working.lockMode = "slot";
       tempLock = true;
       writeItem(preSlot, oldHand);
-      writeItem(selectedSlotIndex, working);
+      writeItem(handSlot, working);
       info = getRodInfo(working);
       safeEffect(() =>
         player.sendMessage(
@@ -405,7 +471,7 @@ function settleRod(pending) {
         (isBroken || (protect && !mendingPrepaid && currentDur <= 1))
       ) {
         needReplace = true;
-        const excluded = new Set([selectedSlotIndex]);
+        const excluded = new Set(replaceExcluded);
         if (preSlot !== null) excluded.add(preSlot);
         const result = replaceFishingRod(
           player,
@@ -426,9 +492,9 @@ function settleRod(pending) {
       if (preSlot !== null) writeItem(preSlot, handBefore);
       if (post) {
         writeItem(post.slot, isBroken ? undefined : working);
-        writeItem(selectedSlotIndex, post.item);
+        writeItem(handSlot, post.item);
       } else {
-        writeItem(selectedSlotIndex, isBroken ? undefined : working);
+        writeItem(handSlot, isBroken ? undefined : working);
       }
     }
 
@@ -507,7 +573,7 @@ function settleRod(pending) {
 
     // 回滚快照可能在扣耐久后才建立，最后再用初始快照兜底恢复手持竿。
     try {
-      inventory.setItem(selectedSlotIndex, handSnapshot);
+      setSlot(inventory, equippable, handSlot, handSnapshot);
     } catch (restoreErr) {
       restoreOk = false;
       meow.error("Failed to restore fishing rod after settlement error:", restoreErr);
@@ -520,9 +586,9 @@ function settleRod(pending) {
     if (!rollback.ok || !restoreOk) {
       meow.error(
         `[FishingProcessor] 结算回滚失败，终止本次 pending 并禁止自动重试：` +
-          `player=${player.id} slot=${selectedSlotIndex} ` +
+          `player=${player.id} slot=${slotLabel(handSlot)} ` +
           `rollbackOk=${rollback.ok} restoreOk=${restoreOk} ` +
-          `failedSlots=[${rollback.failedSlots.join(",")}]`,
+          `failedSlots=[${rollback.failedSlots.map(slotLabel).join(",")}]`,
       );
       return {
         fatal: true,
@@ -772,6 +838,8 @@ export function registerFishingProcessor() {
       meow.error("Failed to enqueue fishing settlement:", err);
     }
   });
+
+  return true;
 }
 
 /**
@@ -817,6 +885,7 @@ function enqueueBite(event) {
     player,
     hook: validHook,
     dimension: validHook?.dimension ?? player.dimension,
+    equipmentSlot: event.equipmentSlot,
     selectedSlotIndex: player.selectedSlotIndex,
     hookLocation,
     biomeId: event.biome?.id,

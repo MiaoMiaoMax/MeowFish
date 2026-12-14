@@ -43,13 +43,15 @@ export class HookFSM {
    * 初始化
    * @param {import("@minecraft/server").Entity} hook 
    * @param {import("@minecraft/server").Player} player 
+   * @param {import("../@types/ItemUseEvent.d.ts").equipmentSlotEnum} equipmentSlot 
    * @param {*} signals FishingEventManager 实例（包含事件信号）
    * @throws 如果位置在未加载的区块中，可能会抛出错误。
    */
-  constructor(hook, player, signals) {
+  constructor(hook, player, equipmentSlot, signals) {
     this.state = HookState.INIT;
     this.hook = hook;
     this.player = player;
+    this.equipmentSlot = equipmentSlot;
     this.hookLoc = this.hook.location;
     this.waterCacheLoc = null;
     this.dimension = this.hook.dimension
@@ -181,7 +183,6 @@ export class HookFSM {
           ? FishingConfig.STABLE_COOLDOWN_BESIDE
           : FishingConfig.STABLE_COOLDOWN_NORMAL;
         const timeOk = now - this.lastSinkingCheck > cooldown;
-        // console.warn(movedSq < FishingConfig.STABLE_MAX_DISPLACEMENT_BESIDE, movedSq);
         if (movedSq < (this.cachedIsBesideWater ? FishingConfig.STABLE_MAX_DISPLACEMENT_BESIDE : FishingConfig.STABLE_MAX_DISPLACEMENT_NORMAL) && timeOk) {
           this.hookLY.push(movedSq)
           if (this.hookLY.length < 3) {
@@ -190,7 +191,6 @@ export class HookFSM {
           }
           if (this.hookLY.length > 5) this.hookLY.shift()
           const avg = this.hookLY.reduce((a, b) => a + b, 0) / this.hookLY.length;
-          // console.error(avg);
           if (avg > 0.0002) {
             this.hookLY = [];
             this.hookLYC = 0;
@@ -206,12 +206,10 @@ export class HookFSM {
           this.hookLYC = 0;
           this.mfishBite = false;
           const velocity = this.hook.getVelocity();
-          // console.warn(velocity.y < FishingConfig.STABLE_MAX_VY);
           if (velocity.y < FishingConfig.STABLE_MAX_VY) {
             this.hookLoc = pos;
             return;
           }
-          // console.warn("进入待咬钩", now);
           this.state = HookState.FLOATING;
           this.sinkingStartTime = null;
           this.abnormalTriggered = false;
@@ -316,8 +314,6 @@ export class HookFSM {
           avgY = this.hookVY.reduce((a, b) => a + b, 0) / this.hookVY.length;
         }
 
-        // console.log(status.isBesideWater ? Math.abs(avgY - vy) : vy, this.mfishBite, status.isOnWater);
-
         // 计算是否下沉
         const isSinking = status.isBesideWater
           ? Math.abs(avgY - vy) > FishingConfig.SINK_DELTA_THRESHOLD
@@ -336,7 +332,6 @@ export class HookFSM {
 
         this.#trackAbnormal(isSinking, status, now);
 
-        // if (this.mfishBite) console.warn(this.prevVY < this.cachedVelocity.y);
         if (
           isSinking ||
           (Perf.cacheOn && !isSinking && this.mfishBite && this.prevVY < this.cachedVelocity.y)
@@ -351,7 +346,6 @@ export class HookFSM {
             return;
           }
           Perf.bite(now);
-          // console.warn("fishBite", now);
           let biteBiome = this.biome;
           try {
             biteBiome = this.dimension.getBiome(Vector3.getSafePos(pos));
@@ -362,6 +356,7 @@ export class HookFSM {
           this.signals.fishBite.trigger({
             hook: this.hook,
             player: this.player,
+            equipmentSlot: this.equipmentSlot,
             biome: biteBiome,
             isBesideWater: this.cachedIsBesideWater,
           });

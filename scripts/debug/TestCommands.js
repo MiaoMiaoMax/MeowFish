@@ -20,7 +20,7 @@ import { Settings } from "../SystemSettings.js";
  * @listens mc.system.afterEvents.scriptEventReceive
  */
 export function registerTestCommands() {
-  if (!Settings.debug) return;
+  if (!Settings.debug) return "skipped";
   mc.system.afterEvents.scriptEventReceive.subscribe(event => {
     if (!Settings.debug) return;
     if (event.id !== "meow:t") return;
@@ -163,6 +163,8 @@ export function registerTestCommands() {
     createRod("低耐久4-耐久3", [{ type: "lure", level: 3 }, { type: "unbreaking", level: 3 }], 5);
     createRod("快满耐久5-经验修补", [{ type: "lure", level: 3 }, { type: "mending", level: 1 }], 383);
   });
+
+  return true;
 }
 
 const PERF_EXTERNAL_LEASE_MS = 30000;

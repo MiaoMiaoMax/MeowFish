@@ -93,6 +93,29 @@ export function weightedLottery(items, weights, totalWeight) {
   return items[items.length - 1];
 }
 
+const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/**
+ * 生成随机密钥（包含大小写字母和数字）
+ * @param {number} length - 密钥长度，默认8
+ * @returns {string}
+ */
+export function generateMixKey(length = 6) {
+  let key = "";
+  for (let i = 0; i < length; i++) {
+    key += chars[getRndInteger(0, 61)];
+  }
+  return key;
+}
+
+export function generateKey(length = 6) {
+  let key = getRndInteger(0, 1e12 - 1).toString(36);
+  while (key.length < length) {
+    key += getRndInteger(0, 1e12 - 1).toString(36);
+  }
+  return key.slice(0, length);
+}
+
 /**
  * 创建粒子
  * @param {mc.Player|mc.Dimension} target 目标对象

@@ -10,18 +10,8 @@
 */
 
 import { Player, Entity, BiomeType } from "@minecraft/server";
-
-/**
- * 事件信号类，用于管理事件的订阅、取消订阅和触发
- *
- * @template T 事件对象类型
- */
-export class EventSignal<T = unknown> {
-  constructor();
-  subscribe(callback: (arg: T) => void): (arg: T) => void;
-  unsubscribe(callback: (arg: T) => void): void;
-  trigger(arg: T): void;
-}
+import { EventSignal } from "./EventSignal.d.ts";
+import { equipmentSlotEnum } from "./ItemUseEvent";
 
 /**
  * 浮漂状态机的状态值。
@@ -136,6 +126,8 @@ export interface FishBiteEvent {
   readonly hook: Entity;
   /** 玩家 */
   readonly player: Player;
+  /** 装备槽类型 */
+  readonly equipmentSlot: equipmentSlotEnum;
   /** 浮漂所在群系（咬钩时按当前位置刷新，查询失败回退抛竿缓存） */
   readonly biome: BiomeType;
   /** 傍水模式 */

@@ -11,12 +11,14 @@
 
 import { system, world } from "@minecraft/server";
 import { EventSignal } from "./EventSignal.js";
+import { error, warn } from "./Logging.js";
 import { FishingConfig } from "./FishingConfig.js";
 import { HookFSM, HookState } from "./HookFSM.js";
 import { Perf } from "./Perf.js";
 import { Vector3 } from "./Vector3.js";
 import { clearPlayerFishingState, isAutoFishing, startAutoFishing } from "../../core/AutoFishState.js";
 import { Settings } from "../../SystemSettings.js";
+import { itemUseEvents } from "./ItemUseEvent.js";
 
 /**
  * 钓鱼事件管理类
@@ -87,10 +89,16 @@ class FishingEventManager {
   #fsmMap = new Map();
 
   /**
+   * 玩家 ID → 使用的装备槽
+   * @type {Map<string, import("../@types/ItemUseEvent.d.ts").equipmentSlotEnum>}
+   */
+  #equipmentSlot = new Map();
+
+  /**
    * 浮漂 ID → 玩家 ID 反向索引
    * @type {Map<string, string>}
    */
-  #hookToPlayerMap = new Map();
+  #hookToPlayer = new Map();
 
   /**
    * 玩家 ID → 浮漂命中实体的待补报记录
@@ -109,6 +117,7 @@ class FishingEventManager {
    * 以浮漂 ID 为键，保证同一玩家连续抛竿时记录不会互相覆盖
    * @type {Map<string, {
    *   playerId: string,
+   *   equipmentSlot: import("../@types/ItemUseEvent.d.ts").equipmentSlotEnum,
    *   isOnWater: boolean,
    *   isInWater: boolean,
    *   isBesideWater: boolean,
@@ -203,9 +212,10 @@ class FishingEventManager {
     const t0 = Date.now();
     this.#fsmMap.forEach((f, playerId) => {
       if (!f.player?.isValid || !f.hook?.isValid) {
-        if (f.hook?.id) this.#hookToPlayerMap.delete(f.hook.id);
+        if (f.hook?.id) this.#hookToPlayer.delete(f.hook.id);
         f.destroy();
         this.#fsmMap.delete(playerId);
+        this.#equipmentSlot.delete(playerId);
         return;
       }
       try {
@@ -215,11 +225,12 @@ class FishingEventManager {
       } catch (err) {
         // 单个鱼钩故障不得阻断其他玩家；连续失败才销毁，避免永久卡死
         f.stepFailures = (f.stepFailures ?? 0) + 1;
-        console.error("[FishingEvent] hook step failed:", err);
+        error("[FishingEvent] hook step failed:", err);
         if (f.stepFailures >= 5) {
-          if (f.hook?.id) this.#hookToPlayerMap.delete(f.hook.id);
+          if (f.hook?.id) this.#hookToPlayer.delete(f.hook.id);
           f.destroy();
           this.#fsmMap.delete(playerId);
+          this.#equipmentSlot.delete(playerId);
         }
       }
     });
@@ -267,14 +278,10 @@ class FishingEventManager {
       }
     });
 
-    world.afterEvents.itemUse.subscribe(event => {
-      if (
-        !event.source?.isValid ||
-        event.itemStack.typeId !== "minecraft:fishing_rod"
-      )
-        return;
+    itemUseEvents.afterItemUse.subscribe(event => {
+      if (event.itemStack.typeId !== "minecraft:fishing_rod") return;
 
-      const playerId = event.source.id;
+      const playerId = event.player.id;
       const pendingHookId = this.#playerPendingReel.get(playerId);
       if (pendingHookId !== undefined) {
         const v = this.#fishend.get(pendingHookId);
@@ -283,7 +290,8 @@ class FishingEventManager {
           this.reelRod.trigger(
             Object.freeze({
               hookId: pendingHookId,
-              player: event.source,
+              player: event.player,
+              equipmentSlot: v.equipmentSlot,
               isActive: true,
               isOnWater: v.isOnWater,
               isInWater: v.isInWater,
@@ -296,13 +304,14 @@ class FishingEventManager {
         return;
       }
 
+      this.#equipmentSlot.set(playerId, event.equipmentSlot);
       this.#mfishingPlayers.set(playerId, {
         timestamp: Date.now(),
         castTick: system.currentTick,
-        dimensionId: event.source.dimension.id,
+        dimensionId: event.player.dimension.id,
         predictedPos: Vector3.subtract(
-          Vector3.inFrontOfEntity(event.source, 2.2, true),
-          event.source.getVelocity(),
+          Vector3.inFrontOfEntity(event.player, 2.2, true),
+          event.player.getVelocity(),
         ),
       });
     });
@@ -376,14 +385,19 @@ class FishingEventManager {
 
         let f;
         try {
-          f = new HookFSM(event.entity, player, this); // 传入信号对象
+          f = new HookFSM(
+            event.entity,
+            player,
+            this.#equipmentSlot.get(player.id),
+            this
+          ); // 传入信号对象
         } catch (err) {
           // 区块未加载时 dimension.getBiome 等会抛错，避免这次抛竿静默丢失
-          console.error("[FishingEvent] hook fsm create failed:", err);
+          error("[FishingEvent] hook fsm create failed:", err);
           return;
         }
         this.#fsmMap.set(matchedPlayerId, f);
-        this.#hookToPlayerMap.set(event.entity.id, matchedPlayerId);
+        this.#hookToPlayer.set(event.entity.id, matchedPlayerId);
 
         if (hitEntity !== undefined) {
           // 命中实体的补报：不再触发 castRod，避免重新开启自动钓鱼
@@ -412,14 +426,14 @@ class FishingEventManager {
       if (event.removedEntity?.typeId !== "minecraft:fishing_hook") return;
       const hookId = event.removedEntity.id;
       // 无论是否建立过状态机，都清理该浮漂的命中待补报记录
-      for (const [ownerId, record] of this.#hookToEntity) {
-        if (record.hookId === hookId) this.#hookToEntity.delete(ownerId);
+      for (const [playerId, record] of this.#hookToEntity) {
+        if (record.hookId === hookId) this.#hookToEntity.delete(playerId);
       }
-      const playerId = this.#hookToPlayerMap.get(hookId);
+      const playerId = this.#hookToPlayer.get(hookId);
       if (playerId === undefined) return;
       const f = this.#fsmMap.get(playerId);
       if (!f) {
-        this.#hookToPlayerMap.delete(hookId);
+        this.#hookToPlayer.delete(hookId);
         return;
       }
 
@@ -433,6 +447,7 @@ class FishingEventManager {
             Object.freeze({
               hookId,
               player,
+              equipmentSlot: v.equipmentSlot,
               isActive: false,
               isOnWater: v.isOnWater,
               isInWater: v.isInWater,
@@ -448,6 +463,7 @@ class FishingEventManager {
 
       this.#fishend.set(hookId, {
         playerId,
+        equipmentSlot: this.#equipmentSlot.get(playerId),
         isOnWater: f.cachedIsOnWater,
         isInWater: f.cachedIsInWater,
         isBesideWater: f.cachedIsBesideWater,
@@ -457,7 +473,8 @@ class FishingEventManager {
 
       f.destroy();
       this.#fsmMap.delete(playerId);
-      this.#hookToPlayerMap.delete(hookId);
+      this.#equipmentSlot.delete(playerId);
+      this.#hookToPlayer.delete(hookId);
     });
 
     // 监听玩家离开事件 清理 map
@@ -465,11 +482,12 @@ class FishingEventManager {
       const playerId = event.player?.id;
       if (!playerId) return;
       this.#mfishingPlayers.delete(playerId);
+      this.#equipmentSlot.delete(playerId);
       this.#hookToEntity.delete(playerId);
       if (this.#fsmMap.has(playerId)) {
         const f = this.#fsmMap.get(playerId);
         if (f?.hook?.isValid) {
-          this.#hookToPlayerMap.delete(f.hook.id);
+          this.#hookToPlayer.delete(f.hook.id);
         }
         f.destroy();
         this.#fsmMap.delete(playerId);
@@ -602,13 +620,14 @@ class FishingEventManager {
     const hook = f.hook;
     clearPlayerFishingState(playerId);
     this.#fsmMap.delete(playerId);
-    if (hook?.id) this.#hookToPlayerMap.delete(hook.id);
+    if (hook?.id) this.#hookToPlayer.delete(hook.id);
+    this.#equipmentSlot.delete(playerId);
     this.#hookToEntity.delete(playerId);
     if (hook?.isValid) {
       try {
         hook.remove();
       } catch (err) {
-        console.warn("[FishingEvent] hook remove failed:", err);
+        warn("[FishingEvent] hook remove failed:", err);
       }
     }
     f.destroy();

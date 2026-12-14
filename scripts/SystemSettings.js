@@ -12,7 +12,7 @@
 /*+==================分==界==线==================+*/
 
 /** MeowFish 版本号 */
-export const MEOWFISH_VERSION = "v1.0.0";
+export const MEOWFISH_VERSION = "v1.1.0";
 
 /** 项目主页地址 */
 export const PROJECT_URL = "https://github.com/MiaoMiaoMax/MeowFish";

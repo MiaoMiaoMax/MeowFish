@@ -696,6 +696,21 @@ export function showAdminFrozenForm(player, lang, remainingMs) {
     });
 }
 
+/** 打开设置界面的统一入口（供物品使用与命令共用） */
+function openSettingsFor(player) {
+  if (openingPlayers.has(player.id)) return;
+  openingPlayers.add(player.id);
+  mc.system.runTimeout(() => openingPlayers.delete(player.id), 10);
+  mc.system.run(() => {
+    try {
+      const lang = meow.getPlayerSetting(player, "language");
+      showIndexForm(player, lang);
+    } catch (err) {
+      meow.error("Failed to open settings form:", err);
+    }
+  });
+}
+
 /**
  * 注册物品使用事件（打开设置界面）
  * @listens mc.world.beforeEvents.itemUse
@@ -705,10 +720,42 @@ export function registerSettingTrigger() {
     const { itemStack, source: player } = event;
     if (itemStack.typeId !== "minecraft:paper" || !["MF设置", "MF設置", "MFSetting"].includes(itemStack.nameTag)) return;
     event.cancel = true;
-    if (openingPlayers.has(player.id)) return;
-    openingPlayers.add(player.id);
-    mc.system.runTimeout(() => openingPlayers.delete(player.id), 10);
-    const lang = meow.getPlayerSetting(player, "language");
-    mc.system.run(() => showIndexForm(player, lang));
+    openSettingsFor(player);
   });
+
+  return true;
+}
+
+/**
+ * 注册自定义命令（打开设置界面）
+ * @param {mc.StartupEvent} event 
+ */
+export function registerSettingCommand(event) {
+  /**
+   * 英文
+   */
+  const settingCommand = {
+    cheatsRequired: false,
+    description: "MeowFish Personal Settings",
+    name: "meow:setting",
+    permissionLevel: mc.CommandPermissionLevel.Any,
+  };
+
+  const callback = origin => {
+    if (origin.sourceType !== mc.CustomCommandSource.Entity) return;
+    const player = origin.sourceEntity;
+    if (player?.typeId !== "minecraft:player") return;
+    openSettingsFor(player);
+  };
+
+  try {
+    event.customCommandRegistry.registerCommand(
+      settingCommand,
+      callback
+    );
+    return true;
+  } catch (err) {
+    meow.error("Failed to register /meow:setting :", err);
+    return false;
+  }
 }

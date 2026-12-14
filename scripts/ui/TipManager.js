@@ -63,4 +63,6 @@ export function registerTip() {
       mc.system.clearRun(r);
     }, 60);
   });
+
+  return true;
 }

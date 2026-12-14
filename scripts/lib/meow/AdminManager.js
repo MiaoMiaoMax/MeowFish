@@ -10,7 +10,7 @@
 */
 
 import * as mc from "@minecraft/server";
-import { getRndInteger } from "./Utilities.js";
+import { generateMixKey } from "./Utilities.js";
 import { getLocalizedText } from "./Language.js";
 import { error, info, warn } from "./Logging.js";
 import {
@@ -40,29 +40,6 @@ const state = {
  * @type {Map<string, {count: number, firstAt: number}>}
  */
 const failureState = new Map();
-
-const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-/**
- * 生成随机密钥（包含大小写字母和数字）
- * @param {number} length - 密钥长度，默认8
- * @returns {string}
- */
-export function generateMixKey(length = 6) {
-  let key = "";
-  for (let i = 0; i < length; i++) {
-    key += chars[getRndInteger(0, 61)];
-  }
-  return key;
-}
-
-export function generateKey(length = 6) {
-  let key = getRndInteger(0, 1e12 - 1).toString(36);
-  while (key.length < length) {
-    key += getRndInteger(0, 1e12 - 1).toString(36);
-  }
-  return key.slice(0, length);
-}
 
 /**
  *  持久化

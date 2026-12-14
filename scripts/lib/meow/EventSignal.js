@@ -9,6 +9,8 @@
   https://creativecommons.org/licenses/by-nc-sa/4.0/
 */
 
+import { error } from "./Logging";
+
 /**
  * 事件信号类，用于管理事件的订阅、取消订阅和触发
  * @template T - 事件参数类型
@@ -46,7 +48,7 @@ export class EventSignal {
       try {
         callback(arg);
       } catch (err) {
-        console.error("[EventSignal] listener failed:", err);
+        error("[EventSignal] listener failed:", err);
       }
     }
   }
