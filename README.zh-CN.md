@@ -6,7 +6,7 @@ _Minecraft Bedrock 自动钓鱼_
 
 [English](./README.md) | 简体中文 | [繁體中文](./README.zh-TW.md)
 
-MeowFish 是一款适用于 Minecraft 基岩版的自动钓鱼行为包，提供自动钓鱼、鱼竿耐久保护、战利品筛选、运行状态监控等功能。
+MeowFish 是一款适用于 Minecraft 基岩版的自动钓鱼行为包，提供自动钓鱼、鱼竿耐久保护、战利品筛选、运行状态监控等功能，并支持副手自动钓鱼。
 
 ## 当前版本
 
