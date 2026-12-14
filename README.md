@@ -10,7 +10,7 @@ MeowFish is an automatic fishing behavior pack for Minecraft Bedrock Edition. It
 
 ## Current Version
 
-**v1.0.0**
+**v1.1.0**
 
 ## Compatibility
 
