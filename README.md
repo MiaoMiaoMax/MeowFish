@@ -6,7 +6,7 @@ _Minecraft Bedrock Auto Fishing_
 
 English | [简体中文](./README.zh-CN.md) | [繁體中文](./README.zh-TW.md)
 
-MeowFish is an automatic fishing behavior pack for Minecraft Bedrock Edition. It provides automatic fishing, fishing rod durability protection, loot filtering, runtime monitoring, and more. It also supports off-hand automatic fishing.
+MeowFish is an auto-fishing behavior pack for Minecraft Bedrock Edition. It supports off-hand fishing and includes rod durability protection, loot filtering, and status monitoring.
 
 ## Current Version
 
