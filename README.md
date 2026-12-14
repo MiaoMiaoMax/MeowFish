@@ -25,10 +25,15 @@ MeowFish is an automatic fishing behavior pack for Minecraft Bedrock Edition. It
 1. Download and import the MeowFish behavior pack into Minecraft.
 2. Enable MeowFish in the Behavior Packs settings of your world.
 3. Hold a fishing rod and cast while sneaking to activate automatic fishing.
-4. To open the personal settings menu, rename a piece of paper to one of the following names:
-   - `MF设置`
-   - `MF設置`
-   - `MFSetting`
+4. To open the personal settings menu, use the custom command:
+
+   * `/meow:setting`
+
+   Alternatively, rename a piece of paper to one of the following names:
+
+   * `MF设置`
+   * `MF設置`
+   * `MFSetting`
 
    Right-click the paper on PC, or long-press it on mobile.
 
